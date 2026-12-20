@@ -7,6 +7,11 @@ const DAY = 86400000;
 const VRF_PROGRAM = 'Vrf1RNUjXmQGjmQrQLvJHs9SNkvDJEsRVFPkfSQUwGz';
 // A failed transaction never changes, so its classification is kept for the life of the server.
 const retryCache = new Map();
+const MAX_RETRY_CACHE = 5000;
+function rememberRetry(sig, isRepeat) {
+  if (retryCache.size >= MAX_RETRY_CACHE) retryCache.delete(retryCache.keys().next().value);
+  retryCache.set(sig, isRepeat);
+}
 
 // MagicBlock's VRF oracle often delivers the same randomness more than once. The first
 // delivery reveals the card; the VRF program rejects the repeats before they reach this
@@ -24,7 +29,7 @@ async function oracleRetries(rpc, signatures) {
             .send();
           const at = Number(err?.InstructionError?.[0]);
           const { accountKeys, instructions } = tx.transaction.message;
-          retryCache.set(signature, accountKeys[instructions[at]?.programIdIndex] === VRF_PROGRAM);
+          rememberRetry(signature, accountKeys[instructions[at]?.programIdIndex] === VRF_PROGRAM);
         } catch {
           // Unknown for now: counted as a real failure and checked again next time.
         }

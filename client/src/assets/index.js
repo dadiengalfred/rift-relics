@@ -3,7 +3,6 @@ import voidArena from './background/void.jpg';
 import forge from './background/forge.jpg';
 import frost from './background/frost.jpg';
 import grove from './background/grove.jpg';
-import heroImg from './background/hero.jpg';
 
 // relic cards: the order is the on-chain art index (0..29)
 import emberwyrm from './cards/emberwyrm.webp';
@@ -37,13 +36,7 @@ import cinderFox from './cards/cinder_fox.webp';
 import tombwarden from './cards/tombwarden.webp';
 import riftTitan from './cards/rift_titan.webp';
 
-// logo
-import logo from './logo.png';
-
 // icons
-import attack from './attack.png';
-import defense from './defense.png';
-import alertIcon from './alertIcon.svg';
 import AlertIcon from './AlertIcon.jsx';
 
 // players
@@ -98,11 +91,6 @@ export const cardNames = [
 ];
 
 export {
-  heroImg,
-  logo,
-  attack,
-  defense,
-  alertIcon,
   AlertIcon,
   player01,
   player02,

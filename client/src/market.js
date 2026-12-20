@@ -29,3 +29,13 @@ export function outcome(open, close) {
   const move = Math.round(close * 1e8) - entry;
   return Math.abs(move) * 10000 < entry ? "Hold" : move > 0 ? "Rise" : "Fall";
 }
+// Exact decimal SOL -> lamports parser for market listings (above 0 and up to 1 SOL).
+export function parseSolToLamports(raw) {
+  let clean = String(raw ?? "").trim();
+  if (clean.startsWith(".")) clean = "0" + clean;
+  if (!/^(0|1)(\.\d{1,9})?$/.test(clean)) return null;
+  const [whole, frac = ""] = clean.split(".");
+  const lamports = BigInt(whole) * 1_000_000_000n + BigInt(frac.padEnd(9, "0"));
+  if (lamports <= 0n || lamports > 1_000_000_000n) return null;
+  return { lamports, display: clean };
+}

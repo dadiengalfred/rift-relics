@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decode, outcome } from "./src/market.js";
+import { decode, outcome, parseSolToLamports } from "./src/market.js";
 import { buildTrophy } from "./src/trophy.js";
 import { generateKeyPairSigner, getTransactionDecoder } from "@solana/kit";
 
@@ -36,4 +36,15 @@ test("trophy mint signs and leaves wallet signature pending", async () => {
   const { signatures } = getTransactionDecoder().decode(transaction);
   assert.equal(signatures[payer.address], null);
   assert.equal(signatures[mint].length, 64);
+});
+test("parseSolToLamports converts exact decimals and rejects out-of-range prices", () => {
+  assert.deepEqual(parseSolToLamports("0.29"), { lamports: 290_000_000n, display: "0.29" });
+  assert.deepEqual(parseSolToLamports(" .5 "), { lamports: 500_000_000n, display: "0.5" });
+  assert.deepEqual(parseSolToLamports("0.000000001"), { lamports: 1n, display: "0.000000001" });
+  assert.deepEqual(parseSolToLamports("1"), { lamports: 1_000_000_000n, display: "1" });
+  assert.equal(parseSolToLamports("0"), null);
+  assert.equal(parseSolToLamports("0.0"), null);
+  assert.equal(parseSolToLamports("1.000000001"), null);
+  assert.equal(parseSolToLamports("-0.1"), null);
+  assert.equal(parseSolToLamports("abc"), null);
 });

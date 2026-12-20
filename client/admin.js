@@ -32,7 +32,10 @@ function readBody(req) {
     let raw = '';
     req.on('data', (c) => {
       raw += c;
-      if (raw.length > 4096) fail(Error('too large'));
+      if (raw.length > 4096) {
+        req.destroy?.();
+        fail(Error('too large'));
+      }
     });
     req.on('end', () => {
       try {
@@ -79,6 +82,11 @@ export function admin({ env = process.env, clock = Date.now, load, wait = (ms) =
       return reply(res, 503, { error: 'Admin login is not set up. Add ADMIN_USERNAME and ADMIN_PASSWORD (12+ characters) on the server.' });
     const who = ip(req);
     const now = clock();
+    if (failures.size > 500) {
+      for (const [k, list] of failures) {
+        if (!list.some((t) => now - t < 15 * 60 * 1000)) failures.delete(k);
+      }
+    }
     const recent = (failures.get(who) || []).filter((t) => now - t < 15 * 60 * 1000);
     if (recent.length >= 5) return reply(res, 429, { error: 'Too many attempts. Try again in 15 minutes.' });
     let body;
@@ -112,7 +120,9 @@ export function admin({ env = process.env, clock = Date.now, load, wait = (ms) =
     if (!cache || clock() - cache.at > 15000) {
       const pending = (load ?? defaultLoad)(env);
       cache = { at: clock(), pending };
-      pending.catch(() => (cache = null));
+      pending.catch(() => {
+        if (cache?.pending === pending) cache = null;
+      });
     }
     try {
       reply(res, 200, await cache.pending);

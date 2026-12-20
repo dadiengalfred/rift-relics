@@ -324,7 +324,7 @@ Damage drives the physics: card recoil is $8 + 4d$ px for $d$ damage, impact sha
 | `create_battle`, `join_battle`, `cancel_battle`, `play`, `quit_battle` | Solana | Wallet-signed PvP (older battles, private mode) |
 | `open_ring`, `delegate_ring`, `seal`, `hidden_turn`, `return_ring`, `finish_ring`, `forfeit_private` | Solana + TEE | Private PvP |
 
-Source: [lib.rs](solana/programs/rift_relics/src/lib.rs), [solo.rs](solana/programs/rift_relics/src/solo.rs), [private.rs](solana/programs/rift_relics/src/private.rs). Client: [solana.js](client/src/contract/solana.js).
+Source: [lib.rs](solana/programs/rift_relics/src/lib.rs), [solo.rs](solana/programs/rift_relics/src/solo.rs), [arena.rs](solana/programs/rift_relics/src/arena.rs), [private.rs](solana/programs/rift_relics/src/private.rs). Client: [solana.js](client/src/contract/solana.js).
 
 ## 13. Verification
 

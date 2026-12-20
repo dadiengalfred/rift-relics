@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useGlobalContext } from '../context';
 import { Card } from '../components';
-import { quote } from '../market';
+import { parseSolToLamports, quote } from '../market';
 import { friendlyError } from '../contract/rpc';
 import styles from '../styles';
 
@@ -45,14 +45,57 @@ export default function Market() {
       if (fees.value) setVault(fees.value);
       if (who.value) setPeople(Object.fromEntries(who.value.map((p) => [p.playerAddress, p.playerName])));
       rate(tick.value?.price);
-      timer = setTimeout(load, 4500);
+      timer = setTimeout(load, document.hidden ? 15000 : 4500);
     }
+    const onVisible = () => {
+      if (!document.hidden) {
+        clearTimeout(timer);
+        load();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
     load();
     return () => {
       stopped = true;
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [contract]);
+  // Poll sealed cards awaiting VRF reveal directly via getMultipleAccounts so reveals pop in fast.
+  const sealedKey = contract
+    ? rows
+        .filter((c) => c.owner === contract.owner && !c.rarity)
+        .map((c) => c.pubkey)
+        .sort()
+        .join(',')
+    : '';
+  useEffect(() => {
+    if (!contract || !sealedKey) return;
+    const ids = sealedKey.split(',');
+    let stopped = false,
+      timer;
+    async function checkSealed() {
+      try {
+        const fresh = await contract.relicsByIds(ids);
+        if (stopped) return;
+        const revealed = fresh.filter((c) => c.rarity);
+        if (revealed.length) {
+          const byId = new Map(revealed.map((c) => [c.pubkey, c]));
+          setRows((prev) => prev.map((c) => byId.get(c.pubkey) ?? c));
+          contract.market({ fresh: true }).then((next) => !stopped && setRows(next)).catch(() => {});
+          return;
+        }
+      } catch {
+        // Ignore transient hiccups; regular market poll continues.
+      }
+      if (!stopped) timer = setTimeout(checkSealed, 1200);
+    }
+    timer = setTimeout(checkSealed, 1200);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [contract, sealedKey]);
   if (!contract) return null;
   const me = contract.owner;
   const listed = rows.filter((c) => c.ask > 0n && c.rarity);
@@ -73,13 +116,16 @@ export default function Market() {
   ).sort((a, b) => b.wins - a.wins || b.best - a.best);
   const cards = tab === 0 ? rows.filter((c) => c.owner === me) : listed.filter((c) => c.owner !== me);
   const usd = (lamports) => (price ? ' ($' + (price * sol(lamports)).toFixed(2) + ')' : '');
-  async function trade(fn, text) {
+  async function trade(fn, text, onSuccess) {
     lock(true);
     show('Awaiting confirmation…');
     try {
       await fn();
+      onSuccess?.();
       show(text);
-      setRows(await contract.market());
+      const [items, fees] = await Promise.allSettled([contract.market({ fresh: true }), contract.vault()]);
+      if (items.value) setRows(items.value);
+      if (fees.value) setVault(fees.value);
     } catch (e) {
       show(friendlyError(e).slice(0, 160));
     } finally {
@@ -87,12 +133,16 @@ export default function Market() {
     }
   }
   function list(card) {
-    const value = input[card.pubkey] || '';
-    if (!/^(0|1)(\.\d{1,9})?$/.test(value) || Number(value) <= 0 || Number(value) > 1)
-      return show('Enter a price above 0 and up to 1 SOL.');
-    if (card.pubkey === equipped) equip('');
-    const amount = BigInt(Math.round(Number(value) * 1e9));
-    trade(() => contract.listCard(card, amount), 'Listed for ' + value + ' SOL');
+    const parsed = parseSolToLamports(input[card.pubkey] || '');
+    if (!parsed) return show('Enter a price above 0 and up to 1 SOL.');
+    trade(
+      () => contract.listCard(card, parsed.lamports),
+      'Listed for ' + parsed.display + ' SOL',
+      () => {
+        if (card.pubkey === equipped) equip('');
+        edit((prev) => ({ ...prev, [card.pubkey]: '' }));
+      },
+    );
   }
   const stat = (label, value) => (
     <div className="px-4 py-3 min-w-[9rem] border-l-[3px] border-ink">
@@ -233,6 +283,9 @@ export default function Market() {
                           inputMode="decimal"
                           value={input[c.pubkey] || ''}
                           onChange={(e) => edit({ ...input, [c.pubkey]: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !busy) list(c);
+                          }}
                         />
                         <button className={styles.btn} disabled={busy} onClick={() => list(c)}>
                           List for sale

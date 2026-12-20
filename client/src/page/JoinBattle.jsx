@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useGlobalContext } from '../context';
 import { CustomButton, PageHOC } from '../components';
 import styles from '../styles';
@@ -56,7 +56,12 @@ const JoinBattle = () => {
     contract,
   } = useGlobalContext();
   const navigate = useNavigate();
-  const [code, setCode] = useState(() => new URLSearchParams(window.location.search).get('code')?.toUpperCase() ?? '');
+  const { search } = useLocation();
+  const [code, setCode] = useState(() => new URLSearchParams(search).get('code')?.toUpperCase() ?? '');
+  useEffect(() => {
+    const incoming = new URLSearchParams(search).get('code')?.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (incoming) setCode(incoming);
+  }, [search]);
   const [friend, setFriend] = useState('');
   const [busy, setBusy] = useState('');
   const [searchStart, setSearchStart] = useState(0);

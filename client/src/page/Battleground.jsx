@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import styles from '../styles';
@@ -9,6 +9,9 @@ import { useGlobalContext } from '../context';
 const Battleground = () => {
   const navigate = useNavigate();
   const { setBattleGround, setShowAlert, showAlert } = useGlobalContext();
+  const timerRef = useRef(null);
+
+  useEffect(() => () => clearTimeout(timerRef.current), []);
 
   const handleBattleChoice = (ground) => {
     setBattleGround(ground.id);
@@ -17,9 +20,10 @@ const Battleground = () => {
 
     setShowAlert({ status: true, type: 'info', message: `${ground.name} is battle ready!` });
 
-    setTimeout(() => {
+    clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
       navigate(-1);
-    }, 1000);
+    }, 700);
   };
 
   return (

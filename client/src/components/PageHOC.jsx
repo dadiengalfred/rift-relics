@@ -32,7 +32,7 @@ const RelicShelf = () => (
 );
 
 const PageHOC = (Component, title, description, { wide = false } = {}) => () => {
-  const { showAlert } = useGlobalContext();
+  const { showAlert, contract, gameData } = useGlobalContext();
   const navigate = useNavigate();
 
   return (
@@ -41,7 +41,11 @@ const PageHOC = (Component, title, description, { wide = false } = {}) => () => 
 
       <header className="w-full border-b-[3px] border-ink">
         <div className="max-w-[1240px] mx-auto px-6 sm:px-10 h-16 flex items-center justify-between">
-          <button type="button" className="flex items-center gap-3" onClick={() => navigate('/')}>
+          <button
+            type="button"
+            className="flex items-center gap-3"
+            onClick={() => navigate(contract && gameData.players.length ? '/create-battle' : '/')}
+          >
             <Mark className="w-8 h-8" />
             <span className="font-display font-bold uppercase text-2xl leading-none">Rift Relics</span>
           </button>

@@ -1,5 +1,5 @@
 /* eslint-disable prefer-destructuring */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import styles from '../styles';
 import { ActionButton, Alert, Card, GameInfo, PlayerInfo } from '../components';
@@ -22,6 +22,7 @@ const Battle = () => {
     solo,
     leaveSolo,
     startSolo,
+    refreshNow,
     gameData,
     battleGround,
     walletAddress,
@@ -35,6 +36,7 @@ const Battle = () => {
   const [pending, lock] = useState(false);
   const [latency, setLatency] = useState(null);
   const [stuck, setStuck] = useState(false);
+  const moveRef = useRef(null);
   // The deciding turn commits to Solana by itself. Offer a manual commit only if it stalls.
   const settling = !!(solo?.delegated && solo.status !== 1);
   useEffect(() => {
@@ -52,9 +54,23 @@ const Battle = () => {
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [watching]);
+  // Keyboard shortcuts during live combat: A = Attack, D = Defend.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+      const key = e.key.toLowerCase();
+      if (key === 'a') moveRef.current?.(1);
+      else if (key === 'd') moveRef.current?.(2);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   if (!solo && battle?.battleStatus !== 1) return null;
   const local = contract?.network === 'local';
   const player1 = solo?.human ?? gameData.players.find((p) => p.playerAddress === walletAddress);
+  if (!player1) return null;
   const player2 = {
     ...(solo?.cpu ?? gameData.players.find((p) => p.playerAddress !== walletAddress)),
     att: 'X',
@@ -65,6 +81,7 @@ const Battle = () => {
     lock(true);
     try {
       await fn();
+      await refreshNow();
     } catch (e) {
       setErrorMessage(e);
     } finally {
@@ -81,16 +98,34 @@ const Battle = () => {
       if (choice === 1 && player1.mana < 3) throw Error('Defend to recover mana. Attacking costs 3.');
       playAudio(choice === 1 ? attackSound : defenseSound).catch(() => {});
       if (!solo) {
-        const started = performance.now();
-        await contract.play(battle, choice);
-        if (battle.gasless) setLatency(Math.round(performance.now() - started));
+        lock(true);
+        try {
+          const started = performance.now();
+          await contract.play(battle, choice);
+          if (battle.gasless) setLatency(Math.round(performance.now() - started));
+          await refreshNow();
+        } finally {
+          lock(false);
+        }
         return;
       }
       setThinking(true);
+      const priorRound = solo.round;
       const started = performance.now();
       await contract.turn(solo, choice);
       setLatency(Math.round(performance.now() - started));
-      await new Promise((done) => setTimeout(done, 850));
+      // Sync immediately instead of sleeping blindly, so turns feel instant and stale-round clicks cannot happen.
+      let updated = null;
+      for (let i = 0; i < 6; i++) {
+        updated = await refreshNow();
+        const m = updated?.match;
+        if (!m || m.round !== priorRound || m.status !== 1) break;
+        await new Promise((done) => setTimeout(done, 120));
+      }
+      // On a knockout, leave a short beat so the final impact animation lands before the result modal opens.
+      if (updated?.match && updated.match.status !== 1) {
+        await new Promise((done) => setTimeout(done, 450));
+      }
     } catch (error) {
       // A rollup hiccup on the deciding turn clears on the next poll; only show real failures.
       if (!(solo?.delegated && isTransient(error))) setErrorMessage(error);
@@ -98,6 +133,7 @@ const Battle = () => {
       setThinking(false);
     }
   };
+  moveRef.current = makeAMove;
 
   return (
     <div className={`arena ${styles.flexBetween} ${styles.gameContainer} ${battleGround}`}>
@@ -212,7 +248,8 @@ const Battle = () => {
       {solo?.status === 1 && (
         <button
           className="btn-secondary absolute top-3 left-3 !py-1.5 !px-3 text-sm"
-          onClick={leaveSolo}
+          disabled={pending}
+          onClick={() => run(leaveSolo)}
         >
           Forfeit
         </button>
@@ -261,10 +298,10 @@ const Battle = () => {
             </>
           ) : (
             <>
-              <button className={styles.btn} onClick={startSolo}>
+              <button className={styles.btn} disabled={pending} onClick={() => run(startSolo)}>
                 Play again
               </button>
-              <button className="link" onClick={leaveSolo}>
+              <button className="link" disabled={pending} onClick={leaveSolo}>
                 Return to lobby
               </button>
             </>

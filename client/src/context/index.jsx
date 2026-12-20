@@ -1,4 +1,4 @@
-import React, { createContext, useState, useContext, useEffect, useRef } from 'react';
+import React, { createContext, useCallback, useState, useContext, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 
 import { useLobby } from './useLobby';
@@ -8,6 +8,8 @@ import { newCode } from '../../lobby.js';
 const GlobalContext = createContext();
 export const useGlobalContext = () => useContext(GlobalContext);
 const empty = { players: [], pendingBattles: [], battles: [] };
+const INVITE_KEY = 'rift-relics-invite';
+const CODE_RE = /^[A-Za-z0-9]{4,32}$/;
 
 export function GlobalContextProvider({ children }) {
   const [battleGround, setBattleGround] = useState(() => {
@@ -41,7 +43,7 @@ export function GlobalContextProvider({ children }) {
   const player1Ref = useRef(),
     player2Ref = useRef();
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const mine = gameData.activeBattle;
   // The open room this player hosts on Solana, if any. Its name is the room code.
   const onChain = mine?.battleStatus === 0 && mine.players[0] === walletAddress ? mine.name : '';
@@ -63,6 +65,20 @@ export function GlobalContextProvider({ children }) {
   const [joining, setJoining] = useState('');
   const [opening, setOpening] = useState('');
   const freeing = useRef(null);
+  const startingSolo = useRef(false);
+  const leavingSolo = useRef(false);
+  const refreshRef = useRef(async () => null);
+  const latestRoom = useRef({ onChain: '', hosting: '' });
+  latestRoom.current = { onChain, hosting };
+  const refreshNow = useCallback(() => refreshRef.current(), []);
+
+  // Preserve an invite link's ?code=... across wallet connection and registration.
+  useEffect(() => {
+    const code = new URLSearchParams(search).get('code')?.trim().toUpperCase();
+    if (code && CODE_RE.test(code) && (!contract || !registered)) {
+      sessionStorage.setItem(INVITE_KEY, code);
+    }
+  }, [search, contract, registered]);
 
   // A player can sit in one battle at a time, so leave our own open room before joining another.
   // Rooms opened with a browser key play gasless; older rooms use the original path.
@@ -75,7 +91,8 @@ export function GlobalContextProvider({ children }) {
     else await contract.joinBattle(code);
   }
   async function leaveOwnRoom(except) {
-    if (onChain && onChain !== except) await dropRoom(onChain);
+    const own = latestRoom.current.onChain;
+    if (own && own !== except) await dropRoom(own);
   }
   async function joinRoom(input) {
     const code = String(input || '').trim().toUpperCase();
@@ -89,6 +106,7 @@ export function GlobalContextProvider({ children }) {
       await leaveOwnRoom(code);
       await enter(code);
       send('dismiss', { code }).catch(() => {});
+      await refreshRef.current();
     } catch (e) {
       setErrorMessage(e);
     } finally {
@@ -96,13 +114,14 @@ export function GlobalContextProvider({ children }) {
     }
   }
   async function openRoom() {
-    if (hosting) return hosting;
+    if (latestRoom.current.hosting) return latestRoom.current.hosting;
     const code = newCode(() => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32);
     setOpening(code);
     try {
       await contract.openRoom(code);
       setOpened(code);
       await send('hello', { hosting: code }).catch(() => {});
+      refreshRef.current();
       return code;
     } finally {
       setOpening('');
@@ -111,9 +130,10 @@ export function GlobalContextProvider({ children }) {
   async function closeRoom() {
     try {
       if (lobby?.me?.status === 'queue' || lobby?.match) await send('leave');
-      if (onChain) await dropRoom(onChain);
+      if (latestRoom.current.onChain) await dropRoom(latestRoom.current.onChain);
       setOpened('');
       await send('hello', { hosting: '' }).catch(() => {});
+      await refreshRef.current();
     } catch (e) {
       setErrorMessage(e);
     }
@@ -162,12 +182,13 @@ export function GlobalContextProvider({ children }) {
     };
     (async () => {
       if (pairing.role === 'host') {
-        if (hosting === pairing.code) return;
+        if (latestRoom.current.hosting === pairing.code) return;
         try {
           await leaveOwnRoom(pairing.code);
           await contract.openRoom(pairing.code);
           setOpened(pairing.code);
           await send('hello', { hosting: pairing.code }).catch(() => {});
+          refreshRef.current();
         } catch (e) {
           giveUp(e);
         }
@@ -186,6 +207,7 @@ export function GlobalContextProvider({ children }) {
           try {
             await leaveOwnRoom(pairing.code);
             await contract.takeSeat(pairing.code);
+            await refreshRef.current();
           } catch (e) {
             giveUp(e);
           } finally {
@@ -231,6 +253,8 @@ export function GlobalContextProvider({ children }) {
   async function startSolo() {
     if (match?.status === 2) return dismiss(0);
     if (!contract) return setErrorMessage('Connect a Solana devnet wallet to play the computer.');
+    if (startingSolo.current) return;
+    startingSolo.current = true;
     try {
       let relic = null;
       if (equipped) {
@@ -240,20 +264,29 @@ export function GlobalContextProvider({ children }) {
         else equip('');
       }
       await contract.startSolo(match?.nonce || 0, relic);
+      await refreshRef.current();
     } catch (e) {
       setErrorMessage(e);
+    } finally {
+      startingSolo.current = false;
     }
   }
   async function leaveSolo() {
+    if (!solo) return;
     if (solo.status === 3 || solo.status === 2) {
       dismiss(solo.nonce);
       return;
     }
+    if (leavingSolo.current) return;
     if (solo.status === 1 && window.confirm('Forfeit this match? No card will be awarded.')) {
+      leavingSolo.current = true;
       try {
         await contract.turn(solo, 0);
+        await refreshRef.current();
       } catch (e) {
         setErrorMessage(e);
+      } finally {
+        leavingSolo.current = false;
       }
     }
   }
@@ -281,15 +314,28 @@ export function GlobalContextProvider({ children }) {
     return () => clearTimeout(id);
   }, [showAlert]);
   useEffect(() => {
-    if (!contract) return;
+    setGameData(empty);
+    setOpened('');
+    if (!contract) {
+      refreshRef.current = async () => null;
+      return;
+    }
     let stopped = false,
       timer,
       previous,
-      settling = 0;
-    async function refresh() {
+      settling = 0,
+      inFlight = null;
+
+    function schedule(ms) {
+      clearTimeout(timer);
+      if (!stopped) timer = setTimeout(tick, ms);
+    }
+
+    async function poll() {
+      let defer = false;
       try {
         const next = await contract.snapshot();
-        if (stopped) return;
+        if (stopped) return null;
         setLoadedContract(contract);
         const prior = previous?.activeBattle;
 
@@ -305,11 +351,12 @@ export function GlobalContextProvider({ children }) {
           // screen until the result can be shown.
           if (!ended && !next.activeBattle) {
             const b = await contract.battle(prior.name).catch(() => null);
-            if (stopped) return;
+            if (stopped) return null;
             if (b?.battleStatus === 2) ended = b;
             else if (settling++ < 15) {
-              timer = setTimeout(refresh, 800);
-              return;
+              defer = true;
+              schedule(800);
+              return null;
             }
           }
           settling = 0;
@@ -328,22 +375,47 @@ export function GlobalContextProvider({ children }) {
         if (previous?.match?.status === 2 && next.match?.status === 5) navigate('/market');
         if (JSON.stringify(previous) !== JSON.stringify(next)) setGameData(next);
         previous = next;
+        return next;
       } catch (e) {
         // Background refreshes retry on the next tick, so devnet hiccups need no pop-up.
         if (!stopped && !e.quiet && !isTransient(e)) setErrorMessage(e);
+        return null;
+      } finally {
+        if (!stopped && !defer) {
+          const fast =
+            previous?.activeBattle?.privateMode || previous?.activeBattle?.gasless || previous?.match?.delegated;
+          const hidden = typeof document !== 'undefined' && document.hidden && !fast;
+          schedule(fast ? 600 : hidden ? 5000 : 1800);
+        }
       }
-      if (!stopped)
-        timer = setTimeout(
-          refresh,
-          previous?.activeBattle?.privateMode || previous?.activeBattle?.gasless || previous?.match?.delegated
-            ? 600
-            : 1800,
-        );
     }
-    refresh();
+
+    async function tick() {
+      if (stopped) return null;
+      clearTimeout(timer);
+      if (inFlight) return inFlight;
+      inFlight = poll().finally(() => {
+        inFlight = null;
+      });
+      return inFlight;
+    }
+
+    refreshRef.current = async () => {
+      if (stopped) return null;
+      if (inFlight) await inFlight.catch(() => {});
+      return tick();
+    };
+
+    const onVisible = () => {
+      if (!document.hidden) tick();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    tick();
     return () => {
       stopped = true;
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      refreshRef.current = async () => null;
     };
   }, [contract]);
   useEffect(() => {
@@ -356,9 +428,17 @@ export function GlobalContextProvider({ children }) {
     else if (pathname === '/battleground') return;
     else if (gameData.activeBattle?.battleStatus === 1) target = '/battle/' + gameData.activeBattle.name;
     else if (hosting && pathname !== '/market') target = '/join-battle';
-    else if (!['/join-battle', '/market'].includes(pathname)) target = '/create-battle';
+    else {
+      const invited = sessionStorage.getItem(INVITE_KEY);
+      if (invited) {
+        sessionStorage.removeItem(INVITE_KEY);
+        navigate('/join-battle?code=' + encodeURIComponent(invited), { replace: true });
+        return;
+      }
+      if (!['/join-battle', '/market'].includes(pathname)) target = '/create-battle';
+    }
     if (target && target !== pathname) navigate(target, { replace: true });
-  }, [gameData, contract, pathname, solo]);
+  }, [gameData, contract, pathname, solo, hosting]);
   return (
     <GlobalContext.Provider
       value={{
@@ -367,6 +447,7 @@ export function GlobalContextProvider({ children }) {
         equip,
         leaveSolo,
         startSolo,
+        refreshNow,
         lobby,
         unavailable,
         hosting,

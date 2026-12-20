@@ -26,8 +26,6 @@ module.exports = {
         forge: "url('/src/assets/background/forge.jpg')",
         frost: "url('/src/assets/background/frost.jpg')",
         grove: "url('/src/assets/background/grove.jpg')",
-        heroImg: "url('/src/assets/background/hero.jpg')",
-        landing: "url('/src/assets/background/landing.jpg')",
       },
       fontFamily: {
         rajdhani: ['Archivo', 'ui-sans-serif', 'sans-serif'],

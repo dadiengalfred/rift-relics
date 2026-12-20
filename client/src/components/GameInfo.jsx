@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import CustomButton from './CustomButton';
@@ -8,21 +8,36 @@ import { InfoIcon } from './Icons';
 import styles from '../styles';
 
 const GameInfo = () => {
-  const { contract, gameData, setErrorMessage, solo, leaveSolo } = useGlobalContext();
+  const { contract, gameData, refreshNow, setErrorMessage, solo, leaveSolo } = useGlobalContext();
   const [toggleSidebar, setToggleSidebar] = useState(false);
+  const exiting = useRef(false);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!toggleSidebar) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setToggleSidebar(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [toggleSidebar]);
 
   const handleBattleExit = async () => {
     if (solo) return leaveSolo();
+    if (exiting.current || !gameData.activeBattle) return;
     if (
       gameData.activeBattle.privateMode &&
       !window.confirm('Forfeit on Solana? Your opponent wins and the private session is abandoned.')
     )
       return;
+    exiting.current = true;
     try {
       await contract.quitBattle(gameData.activeBattle);
+      await refreshNow();
     } catch (error) {
       setErrorMessage(error);
+    } finally {
+      exiting.current = false;
     }
   };
 

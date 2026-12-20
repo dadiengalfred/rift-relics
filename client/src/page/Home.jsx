@@ -4,18 +4,20 @@ import { CustomButton, CustomInput, PageHOC } from '../components';
 import { useGlobalContext } from '../context';
 
 const Home = () => {
-  const { contract, checkingPlayer, setErrorMessage, setShowAlert } = useGlobalContext();
+  const { contract, checkingPlayer, refreshNow, setErrorMessage, setShowAlert } = useGlobalContext();
   const [playerName, setPlayerName] = useState('');
   const [registering, setRegistering] = useState(false);
   const handleClick = async () => {
-    if (registering) return;
+    if (registering || !playerName.trim()) return;
     setRegistering(true);
     try {
       await contract.mintCard(playerName);
       setShowAlert({ status: true, type: 'success', message: 'Player registered and card minted!' });
+      await refreshNow();
     } catch (e) {
-      setRegistering(false);
       setErrorMessage(e);
+    } finally {
+      setRegistering(false);
     }
   };
   return (
@@ -46,6 +48,7 @@ const Home = () => {
             placeHolder="Enter your player name"
             value={playerName}
             handleValueChange={setPlayerName}
+            onEnter={handleClick}
           />
 
           <CustomButton

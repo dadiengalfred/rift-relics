@@ -52,6 +52,7 @@ export function redisStore(url, token, key = 'rift-relics:lobby') {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
       body: JSON.stringify(command),
+      signal: AbortSignal.timeout(5000),
     });
     if (!r.ok) throw Error('Lobby store ' + r.status);
     return (await r.json()).result;
@@ -148,7 +149,10 @@ export function lobby({ store = memoryStore(), names, clock = Date.now, random =
     const hit = known.get(wallet);
     if (hit && clock() - hit.at < 600000) return hit.name;
     const name = await names(wallet);
-    if (name) known.set(wallet, { name, at: clock() });
+    if (name) {
+      if (known.size >= 5000) known.delete(known.keys().next().value);
+      known.set(wallet, { name, at: clock() });
+    }
     return name;
   }
 
@@ -263,7 +267,10 @@ function readBody(req) {
     let raw = '';
     req.on('data', (c) => {
       raw += c;
-      if (raw.length > 4096) fail(new Refused('Too large.'));
+      if (raw.length > 4096) {
+        req.destroy?.();
+        fail(new Refused('Too large.'));
+      }
     });
     req.on('end', () => {
       try {

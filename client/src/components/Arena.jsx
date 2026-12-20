@@ -31,19 +31,28 @@ export default function Arena({ fighters, refs, round }) {
           anchor = null;
         }
       }
-      if (!stopped) timer = setTimeout(update, 1800);
+      if (!stopped) timer = setTimeout(update, document.hidden ? 10000 : 1800);
     }
+    const onVisible = () => {
+      if (!document.hidden) {
+        clearTimeout(timer);
+        update();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
     update();
     return () => {
       stopped = true;
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, []);
 
   useEffect(() => {
     const old = previous.current;
     previous.current = { round, fighters };
-    if (!old || round === old.round || round < old.round) return;
+    if (!old || !old.fighters?.[0] || !old.fighters?.[1] || !fighters?.[0] || !fighters?.[1] || round <= old.round)
+      return;
     const damage = fighters.map((p, i) => Math.max(0, old.fighters[i].health - p.health));
     const guarding = fighters.map((p, i) => p.mana > old.fighters[i].mana);
     const quiet = reduced();
@@ -127,10 +136,15 @@ export default function Arena({ fighters, refs, round }) {
       c.width = w * ratio;
       c.height = h * ratio;
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      motes?.forEach((m) => {
+        m.x %= w || 1;
+        m.y %= h || 1;
+      });
     }
+    let motes;
     size();
     window.addEventListener('resize', size);
-    const motes = Array.from({ length: 80 }, () => ({
+    motes = Array.from({ length: 80 }, () => ({
       x: Math.random() * w,
       y: Math.random() * h,
       r: 0.4 + Math.random() * 1.6,

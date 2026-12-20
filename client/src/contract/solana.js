@@ -188,11 +188,13 @@ function encodeName(name) {
 }
 async function confirm(rpc, sig, fast = false) {
   // Rollup blocks land in tens of milliseconds, so poll them much faster than Solana.
-  for (let i = 0; i < (fast ? 400 : 120); i++) {
-    await new Promise((r) => setTimeout(r, fast ? 60 : 500));
+  for (let i = 0; i < (fast ? 600 : 120); i++) {
+    await new Promise((r) => setTimeout(r, fast ? 40 : 500));
     const {
       value: [s],
-    } = await rpc.getSignatureStatuses([sig]).send();
+    } = await rpc
+      .getSignatureStatuses([sig], !fast && i > 10 ? { searchTransactionHistory: true } : undefined)
+      .send();
     if (s?.err) throw Error('Transaction failed. Check the current battle and retry.');
     if ((fast && s) || ['confirmed', 'finalized'].includes(s?.confirmationStatus)) return;
   }
@@ -284,6 +286,7 @@ function game(rpc, owner, network, sign, login) {
         .send();
       await confirm(endpoint, sig, endpoint !== rpc);
       lists.clear();
+      soloCache = null;
       return sig;
     } finally {
       busy = false;
@@ -293,9 +296,10 @@ function game(rpc, owner, network, sign, login) {
   // briefly, refreshed after every transaction we send, and served stale if a refresh fails.
   const lists = new Map();
   const LIST_TTL = 5000;
-  async function list(type, layout) {
+  let soloCache = null;
+  async function list(type, layout, fresh = false) {
     const hit = lists.get(type);
-    if (hit && (hit.pending || Date.now() - hit.at < LIST_TTL)) return hit.pending ?? hit.rows;
+    if (!fresh && hit && (hit.pending || Date.now() - hit.at < LIST_TTL)) return hit.pending ?? hit.rows;
     const pending = (async () => {
       const tag = getBase58Decoder().decode(await discriminator('account:' + type));
       const rows = await rpc
@@ -325,16 +329,28 @@ function game(rpc, owner, network, sign, login) {
     }
   }
   async function snapshot() {
+    const id = await pda('duel', key(owner));
+    // While an active solo match is delegated to the EU rollup, read it directly from the
+    // rollup on fast ticks instead of hammering Solana devnet every 600 ms.
+    if (soloCache && Date.now() - soloCache.at < LIST_TTL) {
+      const account = await read(eu, id);
+      if (account?.owner === programAddress) {
+        const match = soloLayout.decode(getBase64Encoder().encode(account.data[0]), 8);
+        match.delegated = true;
+        if (match.status === 1) return { ...soloCache.base, match };
+      }
+      // Match ended or undelegated: fall through to Solana to observe settlement immediately.
+      soloCache = null;
+    }
     const battles = await list('Battle', battleLayout);
     let activeBattle = battles.find((b) => b.battleStatus !== 2 && b.players.includes(owner));
     const owners = activeBattle?.battleStatus === 1 ? activeBattle.players : [owner];
     const { value } = await rpc
-      .getMultipleAccounts([...(await Promise.all(owners.map(playerKey))), await pda('duel', key(owner))], {
+      .getMultipleAccounts([...(await Promise.all(owners.map(playerKey))), id], {
         commitment: 'confirmed',
         encoding: 'base64',
       })
       .send();
-    const id = await pda('duel', key(owner));
     const delegated = value.at(-1)?.owner === delegation;
     const account = delegated ? await read(eu, id) : value.at(-1);
     // Normal for a few seconds while the rollup hands the match back to Solana.
@@ -408,7 +424,9 @@ function game(rpc, owner, network, sign, login) {
     }
     if (activeBattle?.battleStatus === 1 && !activeBattle.privateMode) activeBattle.authenticated = !!tee;
     if (match) match.delegated = delegated;
-    return { match, players, battles, pendingBattles: battles.filter((b) => !b.battleStatus), activeBattle };
+    const base = { players, battles, pendingBattles: battles.filter((b) => !b.battleStatus), activeBattle };
+    soloCache = match?.delegated && match.status === 1 && !activeBattle ? { at: Date.now(), base } : null;
+    return { match, ...base };
   }
   // Reads a delegated online battle from the rollup: the battle, both player records and
   // the seats. Right after a join or a result the rollup may still be syncing.
@@ -420,11 +438,14 @@ function game(rpc, owner, network, sign, login) {
     const b = await read(eu, battleId);
     if (b?.owner !== programAddress) throw syncing();
     const battle = decodeAs(battleLayout, b);
-    const [one, two, seat] = await Promise.all([
-      read(eu, await playerKey(battle.players[0])),
-      read(eu, await playerKey(battle.players[1])),
-      read(eu, await seatsKey(battleId)),
+    const keys = await Promise.all([
+      playerKey(battle.players[0]),
+      playerKey(battle.players[1]),
+      seatsKey(battleId),
     ]);
+    const {
+      value: [one, two, seat],
+    } = await eu.getMultipleAccounts(keys, { encoding: 'base64', commitment: 'confirmed' }).send();
     if ([one, two, seat].some((a) => a?.owner !== programAddress)) throw syncing();
     const seats = decodeAs(seatsLayout, seat);
     return {
@@ -562,8 +583,18 @@ function game(rpc, owner, network, sign, login) {
         readonly(address('SysvarS1otHashes111111111111111111111111111')),
       ]);
     },
-    async market() {
-      return list('Relic', relicLayout);
+    async market({ fresh = false } = {}) {
+      return list('Relic', relicLayout, fresh);
+    },
+    // Cheap direct read for specific relic PDAs (e.g. sealed cards awaiting VRF reveal).
+    async relicsByIds(ids) {
+      if (!ids?.length) return [];
+      const { value } = await rpc
+        .getMultipleAccounts(ids, { commitment: 'confirmed', encoding: 'base64' })
+        .send();
+      return value
+        .map((a, i) => (a?.owner === programAddress ? { pubkey: ids[i], ...decodeAs(relicLayout, a) } : null))
+        .filter(Boolean);
     },
     async players() {
       return list('Player', playerLayout);

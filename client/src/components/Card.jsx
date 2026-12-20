@@ -6,7 +6,7 @@ import { SwordIcon, ShieldIcon } from './Icons';
 
 const randomArt = () => Math.floor(Math.random() * allCards.length);
 const art1 = randomArt();
-const art2 = randomArt();
+const art2 = (art1 + 1 + Math.floor(Math.random() * (allCards.length - 1))) % allCards.length;
 
 const Stat = ({ Icon, value, label, side }) => (
   <div
