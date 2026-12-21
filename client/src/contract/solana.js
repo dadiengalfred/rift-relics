@@ -352,8 +352,11 @@ function game(rpc, owner, network, sign, login) {
       soloCache = null;
     }
     const battles = await list('Battle', battleLayout);
+    // A copy: the battle list is cached between reads, and the private flags below are per read.
     let activeBattle = battles.find((b) => b.battleStatus !== 2 && b.players.includes(owner));
-    const owners = activeBattle?.battleStatus === 1 ? activeBattle.players : [owner];
+    if (activeBattle) activeBattle = { ...activeBattle };
+    // Both players of a running battle, in seat order (status 3 is a private battle).
+    const owners = [1, 3].includes(activeBattle?.battleStatus) ? activeBattle.players : [owner];
     const { value } = await rpc
       .getMultipleAccounts([...(await Promise.all(owners.map(playerKey))), id], {
         commitment: 'confirmed',

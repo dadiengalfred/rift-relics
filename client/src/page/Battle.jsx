@@ -88,8 +88,42 @@ const Battle = () => {
       lock(false);
     }
   }
+  // A wallet-signed battle at round one is a private room still being set up on the TEE.
+  const privateSetup =
+    !solo &&
+    contract?.network === 'devnet' &&
+    !battle.gasless &&
+    (!!battle.step || (!battle.privateMode && !battle.round && !battle.moves.some(Boolean)));
+  const host = !solo && battle.players[0] === walletAddress;
+  const settleStep = battle?.step === 'Commit result' || battle?.step === 'Finish battle';
+  const signedIn = battle?.privateMode ? battle.step !== 'Authenticate TEE' : !!battle?.authenticated;
+  // Runs the private setup (or settlement) one wallet approval at a time. Only the host opens
+  // and seals the arena; the guest only signs in. If the other player finishes a step first,
+  // the next read picks up from there.
+  async function advancePrivate() {
+    for (let i = 0; i < 12; i++) {
+      const b = (await contract.snapshot()).activeBattle;
+      if (!b || b.battleStatus !== 1 || (b.privateMode && !b.step)) return;
+      const settle = b.step === 'Commit result' || b.step === 'Finish battle';
+      const needsLogin = b.privateMode ? b.step === 'Authenticate TEE' : !b.authenticated;
+      if (!needsLogin && !settle && b.players[0] !== walletAddress) return;
+      if (b.step?.startsWith('Syncing')) {
+        await new Promise((ok) => setTimeout(ok, 1500));
+        continue;
+      }
+      try {
+        await contract.privateStep(b);
+      } catch (e) {
+        const again = (await contract.snapshot()).activeBattle;
+        if (again && again.step === b.step && again.privateMode === b.privateMode) throw e;
+      }
+      await refreshNow();
+      if (needsLogin && b.players[0] !== walletAddress) return;
+    }
+  }
   const waiting =
     pending ||
+    privateSetup ||
     battle?.step ||
     (solo ? thinking || !!solo.result : battle.moves[battle.players.indexOf(walletAddress)] !== 0);
   const makeAMove = async (choice) => {
@@ -102,7 +136,7 @@ const Battle = () => {
         try {
           const started = performance.now();
           await contract.play(battle, choice);
-          if (battle.gasless) setLatency(Math.round(performance.now() - started));
+          if (battle.gasless || battle.privateMode) setLatency(Math.round(performance.now() - started));
           await refreshNow();
         } finally {
           lock(false);
@@ -179,30 +213,57 @@ const Battle = () => {
                   No fees and no wallet pop-ups.{latency ? ' Last move confirmed in ' + latency + ' ms.' : ''}
                 </p>
               </>
-            ) : battle.privateMode ? (
-              <strong>MagicBlock {battle.step ? 'private arena setup' : 'private turns'}</strong>
+            ) : privateSetup || battle.privateMode ? (
+              <>
+                <strong className="font-display font-bold uppercase text-base">
+                  MagicBlock private battle{privateSetup ? '' : ', round ' + (battle.round + 1)}
+                </strong>
+                <p className="text-xs text-plate-ink/75">
+                  {privateSetup && !settleStep
+                    ? "Moves are sealed in MagicBlock's TEE until both players have chosen."
+                    : 'Your move stays hidden from your opponent until the round resolves.'}
+                  {!privateSetup && latency ? ' Last move sealed in ' + latency + ' ms.' : ''}
+                </p>
+                {privateSetup &&
+                  (settleStep ? (
+                    <button className="link text-plate-ink" disabled={pending} onClick={() => run(advancePrivate)}>
+                      {pending ? 'Approve in your wallet…' : 'Settle the result on Solana'}
+                    </button>
+                  ) : !signedIn ? (
+                    <button className="link text-plate-ink" disabled={pending} onClick={() => run(advancePrivate)}>
+                      {pending
+                        ? 'Approve in your wallet…'
+                        : host && !battle.privateMode
+                          ? 'Set up the private arena'
+                          : 'Sign in to the private rollup (no fee)'}
+                    </button>
+                  ) : host ? (
+                    <button
+                      className="link text-plate-ink"
+                      disabled={pending || battle.step?.startsWith('Syncing')}
+                      onClick={() => run(advancePrivate)}
+                    >
+                      {pending ? 'Approve in your wallet…' : 'Continue setup: ' + (battle.step || 'open the private arena')}
+                    </button>
+                  ) : (
+                    <p className="text-sm">
+                      {battle.privateMode ? 'Your opponent is sealing the arena…' : 'Waiting for your opponent to open the private arena…'}
+                    </p>
+                  ))}
+                {privateSetup && !settleStep && !signedIn && (
+                  <p className="text-xs text-plate-ink/75 mt-1">
+                    {host && !battle.privateMode
+                      ? 'One sign-in, then four approvals: open the arena (about 0.003 test SOL), hand the scoreboard and moves to the TEE, and seal the moves.'
+                      : battle.privateMode
+                        ? 'One message signature so the TEE knows it is you. Your session ended, so sign in again to keep playing.'
+                        : 'One message signature so the TEE knows it is you. Your opponent opens the arena.'}
+                  </p>
+                )}
+              </>
             ) : (
               <strong>Public battle on Solana</strong>
             )}
-            {contract.network === 'devnet' &&
-              !battle.gasless &&
-              (battle.step || (!battle.privateMode && !battle.round && !battle.moves.some(Boolean))) && (
-                <div>
-                  <button
-                    disabled={pending || battle.step?.startsWith('Syncing')}
-                    className="link text-plate-ink"
-                    onClick={() => run(() => contract.privateStep(battle))}
-                  >
-                    {pending
-                      ? 'Confirming…'
-                      : battle.step ||
-                        (battle.authenticated
-                          ? 'Open private arena (rent plus 0.002 test SOL)'
-                          : 'Authenticate for private play')}
-                  </button>
-                </div>
-              )}
-            {!battle.step && waiting && <p>Waiting for your opponent…</p>}
+            {!privateSetup && waiting && <p>Waiting for your opponent…</p>}
             {battle.gasless &&
               (() => {
                 const seat = battle.players.indexOf(walletAddress);

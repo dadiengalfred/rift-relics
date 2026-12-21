@@ -113,12 +113,14 @@ export function GlobalContextProvider({ children }) {
       setJoining('');
     }
   }
-  async function openRoom() {
+  // A private room is a wallet-signed battle whose moves are then sealed in MagicBlock's TEE.
+  async function openRoom(privateRoom = false) {
     if (latestRoom.current.hosting) return latestRoom.current.hosting;
     const code = newCode(() => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32);
     setOpening(code);
     try {
-      await contract.openRoom(code);
+      if (privateRoom === true) await contract.createBattle(code);
+      else await contract.openRoom(code);
       setOpened(code);
       await send('hello', { hosting: code }).catch(() => {});
       refreshRef.current();

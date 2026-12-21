@@ -23,7 +23,7 @@ A real-time card battler where every collectible is won in combat, rarity is dec
 | Ephemeral Rollups (PvP) | Online battles: one wallet approval to join, then both players' turns run on the rollup with browser keys (about 0.8 s median, zero fees, no pop-ups); the deciding move settles on Solana | Verified on devnet with two wallets |
 | VRF | Victory card rarity and art (`claim_relic` → `reveal_card` callback) | Verified on devnet |
 | Price oracle | Live SOL/USD from the ER oracle drives arena wind and light, and USD references in the market | Verified on devnet |
-| Private ER (TEE) | Hidden PvP moves in a private account with no readers | Verified on devnet with two wallets by script: neither player's TEE session nor the public rollup could read a submitted move |
+| Private ER (TEE) | **Private battle** in the lobby: hidden PvP moves in a private account with no readers | Verified on devnet with two wallets, by script and in the browser: neither player's TEE session nor the public rollup could read a submitted move |
 
 ## On-chain addresses (devnet)
 

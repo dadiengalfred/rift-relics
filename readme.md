@@ -389,4 +389,4 @@ The deploy script is resumable and verifies the on-chain bytes. Never commit key
 - Devnet only. Test assets have no monetary value. No audit.
 - Battle strengths and the computer's choices come from slot-based hashes, which are predictable. They decide entertainment outcomes only. Card rarity, the part with market value, uses VRF.
 - The lobby is unauthenticated: it trusts the wallet address a browser reports. It can only show players, pair them and pass room codes. Seats and moves are checked by the program on Solana.
-- Private PvP on the TEE rollup is verified with two wallets by script ([tee.e2e.mjs](client/tee.e2e.mjs)). In the app it is offered only for wallet-signed battles; rooms and quick matches open as gasless battles.
+- Private PvP on the TEE rollup is verified with two wallets, by script ([tee.e2e.mjs](client/tee.e2e.mjs)) and in the browser. It is a separate lobby choice (**Private battle**): each hidden move is a wallet approval, and the host approves four setup transactions. Quick match and rooms stay gasless.

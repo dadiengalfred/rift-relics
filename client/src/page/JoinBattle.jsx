@@ -94,6 +94,16 @@ const JoinBattle = () => {
     }
   }
   const link = hosting && `${window.location.origin}/join-battle?code=${hosting}`;
+  // Rooms opened with a browser key are gasless. Wallet-signed rooms play privately on the TEE.
+  const [privateRoom, setPrivateRoom] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setPrivateRoom(false);
+    if (hosting && contract) contract.gasless(hosting).then((g) => live && setPrivateRoom(!g), () => {});
+    return () => {
+      live = false;
+    };
+  }, [hosting, contract]);
 
   let main;
   if (match) {
@@ -114,8 +124,11 @@ const JoinBattle = () => {
     );
   } else if (hosting) {
     main = (
-      <Panel title="Your room">
-        <p className="text-ink-2 mb-2">Share this code. The first player to join plays you.</p>
+      <Panel title={privateRoom ? 'Your private room' : 'Your room'}>
+        <p className="text-ink-2 mb-2">
+          Share this code. The first player to join plays you.
+          {privateRoom && ' Moves stay sealed in MagicBlock\'s TEE until both players have chosen.'}
+        </p>
         <div className="flex flex-wrap items-center gap-4 mb-4">
           <span className="figure font-display font-bold text-5xl tracking-[0.2em] text-ink">{hosting}</span>
           <div className="flex gap-2">
@@ -195,15 +208,25 @@ const JoinBattle = () => {
           <CustomButton title="Find a match" disabled={!lobby || !!busy} handleClick={() => run('queue', findMatch)} />
           <CustomButton
             secondary
-            title={opening ? 'Approve in wallet…' : 'Create a room'}
+            title={opening && busy === 'room' ? 'Approve in wallet…' : 'Create a room'}
             disabled={!lobby || !!busy || !!opening}
             handleClick={() => run('room', openRoom)}
+          />
+          <CustomButton
+            secondary
+            title={busy === 'private' ? 'Approve in wallet…' : 'Private battle'}
+            disabled={!lobby || !!busy || !!opening || contract?.network !== 'devnet'}
+            handleClick={() => run('private', () => openRoom(true))}
           />
         </div>
         <p className="text-ink-2">
           Find a match pairs you with the next player who is searching. A room gives you a code to share or
-          invite a friend into.
+          invite a friend into. Both play gasless on MagicBlock.
           {lobby?.searching ? ` ${lobby.searching} searching now.` : ''}
+        </p>
+        <p className="text-ink-2 mt-2">
+          A private battle opens a room whose moves are sealed in MagicBlock&apos;s TEE, so neither player sees the
+          other&apos;s choice until the round resolves. Each move asks your wallet to approve.
         </p>
       </Panel>
     );
