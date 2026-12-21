@@ -28,6 +28,7 @@ import {
   createKeyPairSignerFromPrivateKeyBytes,
   signTransaction,
   AccountRole,
+  signBytes,
 } from '@solana/kit';
 import { createRpc, DEVNET_RPC, isTransient } from './rpc.js';
 import {
@@ -165,17 +166,21 @@ async function privateKeys(b) {
 async function authenticate(wallet, account) {
   const feature = wallet.features['solana:signMessage'];
   if (!feature) throw Error('Private play requires a wallet with message signing.');
-  const { challenge } = await (await fetch(teeUrl + '/auth/challenge?pubkey=' + account.address)).json();
+  return teeLogin(account.address, async (message) => (await feature.signMessage({ account, message }))[0].signature);
+}
+// Signs MagicBlock's TEE challenge and returns an RPC that carries the session token.
+async function teeLogin(pubkey, signMessage) {
+  const { challenge } = await (await fetch(teeUrl + '/auth/challenge?pubkey=' + pubkey)).json();
   if (typeof challenge !== 'string' || !challenge.length) throw Error('TEE challenge unavailable.');
-  const [signed] = await feature.signMessage({ account, message: bytes(challenge) });
+  const signature = await signMessage(bytes(challenge));
   const { token } = await (
     await fetch(teeUrl + '/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        pubkey: account.address,
+        pubkey,
         challenge,
-        signature: getBase58Decoder().decode(signed.signature),
+        signature: getBase58Decoder().decode(signature),
       }),
     })
   ).json();
@@ -211,8 +216,12 @@ export async function localPlayer(testSigner) {
 }
 // Scripted devnet player for end-to-end tests. Never ship a funded key to the browser.
 export async function devnetSigner(signer) {
-  return game(createRpc(DEVNET_RPC), signer.address, 'devnet', async (tx) =>
-    getTransactionEncoder().encode(await signTransaction([signer.keyPair], tx)),
+  return game(
+    createRpc(DEVNET_RPC),
+    signer.address,
+    'devnet',
+    async (tx) => getTransactionEncoder().encode(await signTransaction([signer.keyPair], tx)),
+    () => teeLogin(signer.address, (message) => signBytes(signer.keyPair.privateKey, message)),
   );
 }
 export async function connectWallet(wallet) {

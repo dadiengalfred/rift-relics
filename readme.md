@@ -334,6 +334,7 @@ Source: [lib.rs](solana/programs/rift_relics/src/lib.rs), [solo.rs](solana/progr
 | Fee vault and royalty amounts, equip rules | `node fixture.local.mjs` | Passed (exact lamport checks) |
 | Registration, PvP, quit, full knockout | `node battle.local.mjs` | Passed |
 | Devnet multiplayer: quick match and a full gasless game on the rollup (wallets pay nothing for turns), idle-opponent claim, invite by name, forfeit, close room, join by code, and the older wallet-signed path | `BASE=http://localhost:4173 node lobby.e2e.mjs` (with `npm run build && npx vite preview`) | Passed, 32 / 32 transactions confirmed |
+| Devnet private PvP on the MagicBlock TEE: two wallets authenticate, open the private arena, delegate the scoreboard and the move account, seal moves, play hidden turns to a knockout, commit and finish on Solana. Each round, after player 1 moves, both players' TEE sessions and the public rollup try to read the move | `node tee.e2e.mjs` (in `client`) | Passed: no reader saw a submitted move, hidden turns about 1.3 s median, battle settled on Solana |
 | Computer victory and VRF rollback | `node market.local.mjs` | Passed |
 | Unit tests | `node --test` | 20 / 20 passed |
 | Game odds | `node odds.mjs` | Section 3 to 6 numbers |
@@ -388,4 +389,4 @@ The deploy script is resumable and verifies the on-chain bytes. Never commit key
 - Devnet only. Test assets have no monetary value. No audit.
 - Battle strengths and the computer's choices come from slot-based hashes, which are predictable. They decide entertainment outcomes only. Card rarity, the part with market value, uses VRF.
 - The lobby is unauthenticated: it trusts the wallet address a browser reports. It can only show players, pair them and pass room codes. Seats and moves are checked by the program on Solana.
-- Private PvP on the TEE rollup is built, but a full two-wallet private match has not been verified end to end yet.
+- Private PvP on the TEE rollup is verified with two wallets by script ([tee.e2e.mjs](client/tee.e2e.mjs)). In the app it is offered only for wallet-signed battles; rooms and quick matches open as gasless battles.
